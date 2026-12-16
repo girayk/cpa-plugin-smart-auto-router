@@ -13,50 +13,35 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             goos: darwin
             goarch: arm64
             ext: dylib
-            cc: ""
-            cflags: ""
-          - os: macos-14
+          - os: macos-15-intel
             goos: darwin
             goarch: amd64
             ext: dylib
-            cc: "clang"
-            cflags: "-arch x86_64"
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             goos: linux
             goarch: amd64
             ext: so
-            cc: ""
-            cflags: ""
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             goos: linux
             goarch: arm64
             ext: so
-            cc: "aarch64-linux-gnu-gcc"
-            cflags: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-      - name: Install Linux ARM64 cross-compiler
-        if: matrix.goos == 'linux' && matrix.goarch == 'arm64'
-        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Run tests
-        if: matrix.cc == ''
         run: go test -v ./...
       - name: Build & package zip
         env:
           CGO_ENABLED: "1"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          CC: ${{ matrix.cc }}
-          CGO_CFLAGS: ${{ matrix.cflags }}
-          CGO_LDFLAGS: ${{ matrix.cflags }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p stage dist
@@ -69,12 +54,14 @@ jobs:
           path: dist/*.zip
 
   build-windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+      - name: Run tests
+        run: go test -v ./...
       - name: Build & package zip
         shell: bash
         env:
@@ -94,7 +81,7 @@ jobs:
 
   publish:
     needs: [build-unix, build-windows]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
