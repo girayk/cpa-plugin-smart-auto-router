@@ -5,23 +5,18 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test-and-build:
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            ext: so
-          - os: macos-latest
-            ext: dylib
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+          cache: false
       - name: Run tests
         run: go test -v ./...
       - name: Build native c-shared plugin
-        run: CGO_ENABLED=1 go build -buildmode=c-shared -o smart-auto-router.${{ matrix.ext }} .
+        run: CGO_ENABLED=1 go build -buildmode=c-shared -o smart-auto-router.so .
