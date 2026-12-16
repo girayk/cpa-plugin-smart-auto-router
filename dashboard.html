@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<title>Smart Auto Router — CLIProxyAPI Plugin</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #efece5;
+    --card: #fbfaf6;
+    --card-alt: #f3f0e8;
+    --border: #dcd7cc;
+    --text: #16161a;
+    --muted: #525158;
+    --accent: #0e3f66;
+    --accent-contrast: #ffffff;
+    --accent-bg: rgba(14, 63, 102, 0.10);
+    --claude: #6b3fa0;
+    --gemini: #0e5a8a;
+    --codex: #165f3f;
+    --green: #165f3f;
+    --warn: #9a4a06;
+    --danger: #b42318;
+    --bar-bg: rgba(251, 250, 246, 0.94);
+    --shadow: rgba(22, 22, 26, 0.12);
+    accent-color: var(--accent);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-host-theme="light"]):not([data-host-theme="white"]) {
+      --bg: #0d1117;
+      --card: #161b22;
+      --card-alt: #0b0f14;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #79c0ff;
+      --accent-contrast: #0d1117;
+      --accent-bg: rgba(121, 192, 255, 0.14);
+      --claude: #d2a8ff;
+      --gemini: #79c0ff;
+      --codex: #7ee787;
+      --green: #7ee787;
+      --warn: #f2cc60;
+      --danger: #ff7b72;
+      --bar-bg: rgba(22, 27, 34, 0.96);
+      --shadow: rgba(0, 0, 0, 0.45);
+    }
+  }
+  :root[data-host-theme="white"] {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --card-alt: #f2f4f7;
+    --border: #dfe3ea;
+    --bar-bg: rgba(255, 255, 255, 0.95);
+  }
+  :root[data-host-theme="light"] { color-scheme: light; }
+  :root[data-host-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0d1117;
+    --card: #161b22;
+    --card-alt: #0b0f14;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #79c0ff;
+    --accent-contrast: #0d1117;
+    --accent-bg: rgba(121, 192, 255, 0.14);
+    --claude: #d2a8ff;
+    --gemini: #79c0ff;
+    --codex: #7ee787;
+    --green: #7ee787;
+    --warn: #f2cc60;
+    --danger: #ff7b72;
+    --bar-bg: rgba(22, 27, 34, 0.96);
+    --shadow: rgba(0, 0, 0, 0.45);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 20px 24px 76px; }
+  .header { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-bottom: 18px; padding-right: 196px; }
+  @media (max-width: 640px) { .header { padding-right: 0; padding-top: 44px; } }
+  h1 { margin: 0; font-size: 20px; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .nav-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); font-weight: 600; }
+  .btn.sm { padding: 4px 10px; font-size: 12px; }
+  .btn.active { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); font-weight: 600; }
+  .auth-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
+  .auth-bar input { flex: 1; min-width: 220px; background: var(--card-alt); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 13px; }
+  .status-note { font-size: 12px; color: var(--muted); }
+  .status-note.ok { color: var(--green); }
+  .status-note.err { color: var(--danger); }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .panel h2 { margin: 0 0 10px; font-size: 15px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
+  label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+  label.field input, label.field select { background: var(--card-alt); border: 1px solid var(--border); color: var(--text); padding: 7px 10px; border-radius: 6px; font-size: 13px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; margin-top: 6px; }
+  .checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .selected-pills { display: flex; flex-wrap: wrap; gap: 6px; min-height: 32px; padding: 6px; background: var(--card-alt); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; background: var(--accent-bg); color: var(--accent); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
+  .pill button { background: none; border: none; color: inherit; cursor: pointer; padding: 0; font-size: 14px; line-height: 1; }
+  .picker-box { background: var(--card-alt); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+  .picker-search { width: 100%; background: var(--card); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 12px; margin-bottom: 8px; }
+  .model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 180px; overflow-y: auto; }
+  .model-opt { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; cursor: pointer; background: var(--card); }
+  .model-opt.picked { border-color: var(--accent); background: var(--accent-bg); }
+  .model-opt .fam { font-size: 10px; color: var(--muted); margin-left: auto; text-transform: uppercase; }
+  .fam-card { background: var(--card-alt); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .fam-title { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px; }
+  .actions-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; position: sticky; bottom: 12px; background: var(--bar-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; backdrop-filter: blur(8px); }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .metric { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .fam-claude { background: rgba(107, 63, 160, 0.14); color: var(--claude); }
+  .fam-gemini { background: rgba(14, 90, 138, 0.14); color: var(--gemini); }
+  .fam-codex { background: rgba(22, 95, 63, 0.14); color: var(--codex); }
+  .fam-other { background: var(--card-alt); color: var(--muted); }
+  .switch { color: var(--warn); font-weight: 600; font-size: 11px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .prompt { color: var(--muted); max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; bottom: 72px; right: 20px; padding: 10px 14px; border-radius: 8px; background: var(--card); border: 1px solid var(--accent); color: var(--text); font-size: 13px; z-index: 99; box-shadow: 0 8px 24px var(--shadow); }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Smart Auto Router</h1>
+      <div class="sub">Quality-First Model & Reasoning Tier Router — Native CLIProxyAPI Plugin</div>
+    </div>
+    <div class="nav-tabs">
+      <button class="btn active" id="tabBtnConfig" onclick="switchTab('config')">Configuration</button>
+      <button class="btn" id="tabBtnDecisions" onclick="switchTab('decisions')">Live Decisions</button>
+    </div>
+  </div>
+
+  <div class="auth-bar">
+    <span class="mono" style="color:var(--muted);">Management Key:</span>
+    <input type="password" id="mgmtKeyInput" placeholder="Enter CLIProxyAPI management key (auto-detected if logged into CPA WebUI)" />
+    <button class="btn sm" onclick="connectWithKey()">Connect</button>
+    <span class="status-note" id="connStatus">Loading catalog & config...</span>
+  </div>
+
+  <!-- CONFIGURATION TAB -->
+  <div id="viewConfig">
+    <div class="panel">
+      <h2>Active Auto-Router Pool Summary</h2>
+      <div class="mono" id="poolSummary" style="color:var(--muted);line-height:1.6;"></div>
+    </div>
+
+    <div class="panel">
+      <h2>General & Thresholds</h2>
+      <div class="grid-4">
+        <label class="field">
+          <span>Plugin Status</span>
+          <div class="checks"><label><input type="checkbox" id="cfgEnabled" checked /> Enabled</label></div>
+        </label>
+        <label class="field">
+          <span>Decision Log Path (JSONL)</span>
+          <input type="text" id="cfgLogPath" placeholder="~/.cli-proxy-api/smart-auto-router-decisions.jsonl" />
+        </label>
+        <label class="field">
+          <span>Warm Cache Min Tokens (Sticky)</span>
+          <input type="number" id="cfgWarmTokens" value="12000" />
+        </label>
+        <label class="field">
+          <span>Mega-Context Threshold Tokens</span>
+          <input type="number" id="cfgMegaTokens" value="130000" />
+        </label>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Triage Model (Fast Feature Extractor)</h2>
+      <div class="grid-2" style="margin-bottom:10px;">
+        <div class="checks">
+          <label><input type="checkbox" id="cfgTriageEnabled" checked /> Enable Fast LLM Triage (extracts task type, complexity & risk JSON)</label>
+        </div>
+        <label class="field">
+          <span>Min Confidence Threshold (below this rounds UP for quality safety)</span>
+          <input type="number" step="0.02" min="0.5" max="0.99" id="cfgTriageConf" value="0.72" />
+        </label>
+      </div>
+      <div class="selected-pills" id="triagePills"></div>
+      <div class="picker-box">
+        <input class="picker-search" type="text" id="triageSearch" placeholder="Search fast models from your live CLIProxyAPI catalog (e.g. flash, haiku, mini)..." oninput="renderTriagePicker()" />
+        <div class="model-grid" id="triageGrid"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <h2 style="margin:0;">Family Reasoning Tiers (Low / Medium / High / XHigh)</h2>
+        <div style="display:flex;gap:8px;">
+          <button class="btn sm" onclick="autoFillFromCatalog()">Auto-Fill from Live Catalog</button>
+          <button class="btn sm" onclick="clearToAutoDiscover()">Clear to Auto-Discover</button>
+        </div>
+      </div>
+      <div id="familiesContainer"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Role Assignments & Escalation Targets</h2>
+      <div class="grid-2" id="rolesContainer"></div>
+    </div>
+
+    <div class="actions-bar">
+      <button class="btn primary" onclick="saveConfig()">Save to CLIProxyAPI</button>
+      <button class="btn" onclick="copyYAML()">Copy YAML</button>
+      <button class="btn" onclick="loadAll()">Reload</button>
+      <span class="status-note" id="saveStatus"></span>
+    </div>
+  </div>
+
+  <!-- LIVE DECISIONS TAB -->
+  <div id="viewDecisions" class="hidden">
+    <div class="stat-grid" id="stats"></div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Virtual</th>
+            <th>Selected Model</th>
+            <th>Reason</th>
+            <th>Context</th>
+            <th>Triage</th>
+            <th>Status</th>
+            <th>Prompt Preview</th>
+          </tr>
+        </thead>
+        <tbody id="decisionRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+<script>
+'use strict';
+const CONFIG_API = '/v8/management/config/plugins/configs/smart-auto-router';
+const CATALOG_API = '/v0/management/plugins/smart-auto-router/catalog';
+const EFFECTIVE_API = '/v0/management/plugins/smart-auto-router/effective-config';
+const DECISIONS_API = '/v0/management/plugins/smart-auto-router/decisions';
+const KEY_STORAGE = 'cpa_smart_router_key';
+
+let mgmtKey = sessionStorage.getItem(KEY_STORAGE) || sessionStorage.getItem('cpa_llm_council_mgmt_key') || localStorage.getItem('cpa_management_key') || '';
+let configETag = '';
+let catalogModels = [];
+let configState = { enabled: true, log_path: '', triage: { enabled: true, models: [], min_confidence: 0.72 }, thresholds: { warm_cache_min_tokens: 12000, mega_context_tokens: 130000 }, families: {}, roles: {}, virtual_models: [], fallbacks: {} };
+let effectiveState = null;
+let rawRemoteConfig = {};
+let activeTab = 'config';
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+function apiFetch(url, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (mgmtKey) headers['Authorization'] = 'Bearer ' + mgmtKey;
+  return fetch(url, { ...opts, headers });
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  document.getElementById('viewConfig').classList.toggle('hidden', tab !== 'config');
+  document.getElementById('viewDecisions').classList.toggle('hidden', tab !== 'decisions');
+  document.getElementById('tabBtnConfig').classList.toggle('active', tab === 'config');
+  document.getElementById('tabBtnDecisions').classList.toggle('active', tab === 'decisions');
+  if (tab === 'decisions') loadDecisions();
+}
+
+function connectWithKey() {
+  mgmtKey = document.getElementById('mgmtKeyInput').value.trim();
+  if (mgmtKey) sessionStorage.setItem(KEY_STORAGE, mgmtKey);
+  else sessionStorage.removeItem(KEY_STORAGE);
+  loadAll();
+}
+
+function modelOptionsHTML(selectedVal, autoVal, filterFamily = '') {
+  const list = filterFamily ? catalogModels.filter(m => m.family === filterFamily) : catalogModels;
+  const fallbackList = list.length ? list : catalogModels;
+  const autoLabel = autoVal ? `Auto (${autoVal})` : 'Auto-discover';
+  const opts = [`<option value="">${esc(autoLabel)}</option>`];
+  for (const m of fallbackList) {
+    opts.push(`<option value="${esc(m.model)}" ${selectedVal === m.model ? 'selected' : ''}>${esc(m.model)} [${esc(m.family)}]</option>`);
+  }
+  if (selectedVal && !fallbackList.some(m => m.model === selectedVal)) {
+    opts.push(`<option value="${esc(selectedVal)}" selected>${esc(selectedVal)} (configured)</option>`);
+  }
+  return opts.join('');
+}
+
+async function loadAll() {
+  const st = document.getElementById('connStatus');
+  st.className = 'status-note';
+  st.textContent = 'Loading...';
+  try {
+    const [catRes, effRes, cfgRes] = await Promise.all([
+      apiFetch(CATALOG_API),
+      apiFetch(EFFECTIVE_API),
+      apiFetch(CONFIG_API),
+    ]);
+    if (catRes.status === 401 || effRes.status === 401) {
+      st.className = 'status-note err';
+      st.textContent = 'Unauthorized — enter your CLIProxyAPI management key above and click Connect.';
+      return;
+    }
+    if (catRes.ok) {
+      const cat = await catRes.json();
+      catalogModels = cat.models || [];
+    }
+    if (effRes.ok) {
+      const eff = await effRes.json();
+      if (eff.config) configState = eff.config;
+      if (eff.effective) effectiveState = eff.effective;
+    }
+    if (cfgRes.ok) {
+      configETag = cfgRes.headers.get('ETag') || '';
+      const raw = await cfgRes.json();
+      rawRemoteConfig = (raw && typeof raw === 'object' && raw.config && typeof raw.config === 'object') ? raw.config : (raw || {});
+    }
+
+    document.getElementById('cfgEnabled').checked = Boolean(configState.enabled);
+    document.getElementById('cfgLogPath').value = configState.log_path || '';
+    document.getElementById('cfgWarmTokens').value = Number(configState.thresholds?.warm_cache_min_tokens || 12000);
+    document.getElementById('cfgMegaTokens').value = Number(configState.thresholds?.mega_context_tokens || 130000);
+    document.getElementById('cfgTriageEnabled').checked = Boolean(configState.triage?.enabled ?? true);
+    document.getElementById('cfgTriageConf').value = Number(configState.triage?.min_confidence || 0.72);
+
+    st.className = 'status-note ok';
+    st.textContent = `Connected (${catalogModels.length} live chat models)`;
+    renderSummary();
+    renderTriagePicker();
+    renderFamilies();
+    renderRoles();
+  } catch (err) {
+    st.className = 'status-note err';
+    st.textContent = 'Load failed: ' + err.message;
+  }
+}
+
+function renderSummary() {
+  const eff = effectiveState || configState;
+  const fams = Object.keys(eff.families || {});
+  const lines = [
+    `Virtual Models: ${(eff.virtual_models || []).map(v => v.id).join(', ')}`,
+    `Active Triage: ${(eff.triage?.models || []).join(' -> ') || 'heuristic fallback only'}`,
+    `Default Family: ${eff.roles?.default_family || 'auto'} | Mega-Context: ${eff.roles?.mega_context_model || 'auto'} | Review (after Claude): ${eff.roles?.review_when_last_claude || 'auto'} | Stuck Escalation: ${eff.roles?.stuck_escalation_from_claude || 'auto'}`,
+    `Discovered Families (${fams.length}): ${fams.join(', ') || 'none'}`,
+  ];
+  document.getElementById('poolSummary').innerHTML = lines.map(l => `<div>${esc(l)}</div>`).join('');
+}
+
+function renderTriagePicker() {
+  const selected = Array.isArray(configState.triage?.models) ? configState.triage.models : [];
+  const autoTriage = effectiveState?.triage?.models || [];
+  document.getElementById('triagePills').innerHTML = selected.length
+    ? selected.map(m => `<span class="pill">${esc(m)} <button onclick="toggleTriage('${esc(m)}')">&times;</button></span>`).join('')
+    : `<span class="mono" style="color:var(--muted);">Auto-discovered from live catalog: ${esc(autoTriage.join(', ') || 'none')}</span>`;
+
+  const term = (document.getElementById('triageSearch').value || '').toLowerCase();
+  const filtered = catalogModels.filter(m => !term || m.model.toLowerCase().includes(term) || m.family.toLowerCase().includes(term));
+  document.getElementById('triageGrid').innerHTML = filtered.map(m => {
+    const picked = selected.includes(m.model);
+    return `<label class="model-opt ${picked ? 'picked' : ''}">
+      <input type="checkbox" ${picked ? 'checked' : ''} onchange="toggleTriage('${esc(m.model)}')" />
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(m.model)}">${esc(m.model)}</span>
+      <span class="fam">${esc(m.family)}</span>
+    </label>`;
+  }).join('') || '<div class="mono" style="color:var(--muted);">No matching models</div>';
+}
+
+window.toggleTriage = (model) => {
+  configState.triage = configState.triage || { enabled: true, models: [], min_confidence: 0.72 };
+  const arr = [...(configState.triage.models || [])];
+  const i = arr.indexOf(model);
+  if (i >= 0) arr.splice(i, 1);
+  else arr.push(model);
+  configState.triage.models = arr;
+  renderTriagePicker();
+};
+
+function renderFamilies() {
+  const fams = [...new Set(['claude', 'gemini', 'codex', ...Object.keys(effectiveState?.families || {}), ...Object.keys(configState.families || {})])];
+  const container = document.getElementById('familiesContainer');
+  container.innerHTML = fams.map(fam => {
+    const cur = (configState.families && configState.families[fam]) || {};
+    const autoF = (effectiveState?.families && effectiveState.families[fam]) || {};
+    if (!catalogModels.some(m => m.family === fam) && !cur.low && !cur.medium && !cur.high && !cur.xhigh) {
+      return '';
+    }
+    return `<div class="fam-card">
+      <div class="fam-title">${esc(fam)} Family</div>
+      <div class="grid-4">
+        <label class="field"><span>Low (Fast QA)</span><select onchange="setFamilyTier('${esc(fam)}','low',this.value)">${modelOptionsHTML(cur.low || '', autoF.low || '', fam)}</select></label>
+        <label class="field"><span>Medium (Daily Coding)</span><select onchange="setFamilyTier('${esc(fam)}','medium',this.value)">${modelOptionsHTML(cur.medium || '', autoF.medium || '', fam)}</select></label>
+        <label class="field"><span>High (Deep / Risk)</span><select onchange="setFamilyTier('${esc(fam)}','high',this.value)">${modelOptionsHTML(cur.high || '', autoF.high || '', fam)}</select></label>
+        <label class="field"><span>XHigh (Extreme / Stuck)</span><select onchange="setFamilyTier('${esc(fam)}','xhigh',this.value)">${modelOptionsHTML(cur.xhigh || '', autoF.xhigh || '', fam)}</select></label>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+window.setFamilyTier = (fam, tier, val) => {
+  configState.families = configState.families || {};
+  configState.families[fam] = { ...(configState.families[fam] || {}), [tier]: val };
+};
+
+function renderRoles() {
+  const r = configState.roles || {};
+  const ar = effectiveState?.roles || {};
+  const famList = [...new Set(['claude', 'gemini', 'codex', ...catalogModels.map(m => m.family)])];
+  const famOpts = [`<option value="">Auto (${esc(ar.default_family || 'claude')})</option>`]
+    .concat(famList.map(f => `<option value="${esc(f)}" ${r.default_family === f ? 'selected' : ''}>${esc(f)}</option>`));
+
+  document.getElementById('rolesContainer').innerHTML = `
+    <label class="field"><span>Default Primary Family</span><select onchange="setRole('default_family',this.value)">${famOpts.join('')}</select></label>
+    <label class="field"><span>Mega-Context Model (&gt; threshold tokens)</span><select onchange="setRole('mega_context_model',this.value)">${modelOptionsHTML(r.mega_context_model || '', ar.mega_context_model || '')}</select></label>
+    <label class="field"><span>Mega-Context Max Model (XHigh)</span><select onchange="setRole('mega_context_max_model',this.value)">${modelOptionsHTML(r.mega_context_max_model || '', ar.mega_context_max_model || '')}</select></label>
+    <label class="field"><span>Stuck Escalation (when stuck on Claude)</span><select onchange="setRole('stuck_escalation_from_claude',this.value)">${modelOptionsHTML(r.stuck_escalation_from_claude || '', ar.stuck_escalation_from_claude || '')}</select></label>
+    <label class="field"><span>Stuck Escalation (when stuck on Gemini)</span><select onchange="setRole('stuck_escalation_from_gemini',this.value)">${modelOptionsHTML(r.stuck_escalation_from_gemini || '', ar.stuck_escalation_from_gemini || '')}</select></label>
+    <label class="field"><span>Cross-Family Review (after Claude)</span><select onchange="setRole('review_when_last_claude',this.value)">${modelOptionsHTML(r.review_when_last_claude || '', ar.review_when_last_claude || '')}</select></label>
+    <label class="field"><span>Cross-Family Review (after Gemini)</span><select onchange="setRole('review_when_last_gemini',this.value)">${modelOptionsHTML(r.review_when_last_gemini || '', ar.review_when_last_gemini || '')}</select></label>
+    <label class="field"><span>Dedicated @codex-review Model</span><select onchange="setRole('codex_review_model',this.value)">${modelOptionsHTML(r.codex_review_model || '', ar.codex_review_model || '')}</select></label>
+  `;
+}
+
+window.setRole = (key, val) => {
+  configState.roles = configState.roles || {};
+  configState.roles[key] = val;
+};
+
+window.autoFillFromCatalog = () => {
+  if (!effectiveState) return;
+  configState.triage = { ...configState.triage, models: [...(effectiveState.triage?.models || [])] };
+  configState.families = JSON.parse(JSON.stringify(effectiveState.families || {}));
+  configState.roles = JSON.parse(JSON.stringify(effectiveState.roles || {}));
+  renderTriagePicker();
+  renderFamilies();
+  renderRoles();
+  showToast('Populated all slots from your live CLIProxyAPI catalog');
+};
+
+window.clearToAutoDiscover = () => {
+  configState.triage.models = [];
+  configState.families = {};
+  configState.roles = { default_family: '' };
+  renderTriagePicker();
+  renderFamilies();
+  renderRoles();
+  showToast('Reset to automatic live-catalog discovery');
+};
+
+function buildPayload() {
+  return {
+    ...rawRemoteConfig,
+    enabled: document.getElementById('cfgEnabled').checked,
+    log_path: document.getElementById('cfgLogPath').value.trim(),
+    triage: {
+      enabled: document.getElementById('cfgTriageEnabled').checked,
+      models: configState.triage?.models || [],
+      min_confidence: Number(document.getElementById('cfgTriageConf').value || 0.72),
+      timeout_seconds: 5,
+    },
+    thresholds: {
+      warm_cache_min_tokens: Number(document.getElementById('cfgWarmTokens').value || 12000),
+      mega_context_tokens: Number(document.getElementById('cfgMegaTokens').value || 130000),
+    },
+    families: configState.families || {},
+    roles: configState.roles || {},
+  };
+}
+
+async function saveConfig() {
+  const st = document.getElementById('saveStatus');
+  st.className = 'status-note';
+  st.textContent = 'Saving...';
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (configETag) headers['If-Match'] = configETag;
+    const res = await apiFetch(CONFIG_API, { method: 'PUT', headers, body: JSON.stringify(buildPayload()) });
+    if (res.ok) {
+      const next = res.headers.get('ETag');
+      if (next) configETag = next;
+      st.className = 'status-note ok';
+      st.textContent = 'Saved & hot-reloaded in CLIProxyAPI!';
+      showToast('Smart Auto Router configuration saved!');
+      loadAll();
+      return;
+    }
+    const txt = await res.text();
+    st.className = 'status-note err';
+    st.textContent = `Save failed (HTTP ${res.status}): ${txt.slice(0, 140)} — use Copy YAML instead.`;
+  } catch (err) {
+    st.className = 'status-note err';
+    st.textContent = 'Save error: ' + err.message;
+  }
+}
+
+async function copyYAML() {
+  const p = buildPayload();
+  const lines = [
+    'plugins:',
+    '  configs:',
+    '    smart-auto-router:',
+    `      enabled: ${p.enabled}`,
+  ];
+  if (p.log_path) lines.push(`      log_path: ${JSON.stringify(p.log_path)}`);
+  lines.push('      triage:');
+  lines.push(`        enabled: ${p.triage.enabled}`);
+  lines.push(`        min_confidence: ${p.triage.min_confidence}`);
+  if (p.triage.models.length) {
+    lines.push('        models:');
+    for (const m of p.triage.models) lines.push(`          - ${JSON.stringify(m)}`);
+  }
+  lines.push('      thresholds:');
+  lines.push(`        warm_cache_min_tokens: ${p.thresholds.warm_cache_min_tokens}`);
+  lines.push(`        mega_context_tokens: ${p.thresholds.mega_context_tokens}`);
+  if (Object.keys(p.families).length) {
+    lines.push('      families:');
+    for (const [fam, f] of Object.entries(p.families)) {
+      lines.push(`        ${fam}:`);
+      for (const k of ['low', 'medium', 'high', 'xhigh', 'review']) {
+        if (f[k]) lines.push(`          ${k}: ${JSON.stringify(f[k])}`);
+      }
+    }
+  }
+  if (Object.values(p.roles).some(Boolean)) {
+    lines.push('      roles:');
+    for (const [k, v] of Object.entries(p.roles)) {
+      if (v) lines.push(`        ${k}: ${JSON.stringify(v)}`);
+    }
+  }
+  const yaml = lines.join('\n') + '\n';
+  try {
+    await navigator.clipboard.writeText(yaml);
+    showToast('YAML config copied to clipboard!');
+  } catch {
+    prompt('Copy YAML:', yaml);
+  }
+}
+
+async function loadDecisions() {
+  try {
+    const res = await apiFetch(DECISIONS_API);
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = data.decisions || [];
+    const switches = list.filter(d => d.family_switched).length;
+    const fallbacks = list.filter(d => d.fallback_used).length;
+    const avgTriage = list.length ? Math.round(list.reduce((a, b) => a + (b.triage_ms || 0), 0) / list.length) : 0;
+    document.getElementById('stats').innerHTML =
+      `<div class="stat-card"><div class="label">Total Decisions</div><div class="metric">${list.length}</div></div>` +
+      `<div class="stat-card"><div class="label">Active Sessions</div><div class="metric">${data.active_sessions || 0}</div></div>` +
+      `<div class="stat-card"><div class="label">Family Switches</div><div class="metric">${switches}</div></div>` +
+      `<div class="stat-card"><div class="label">Fallbacks</div><div class="metric">${fallbacks}</div></div>` +
+      `<div class="stat-card"><div class="label">Avg Triage</div><div class="metric">${avgTriage} ms</div></div>`;
+    document.getElementById('decisionRows').innerHTML = list.slice().reverse().map(d => {
+      const fam = d.selected_family || 'other';
+      const sw = d.family_switched ? ' <span class="switch">⇄ switch</span>' : '';
+      const fb = d.fallback_used ? ' <span class="switch">⚠ fallback</span>' : '';
+      return `<tr>
+        <td class="mono">${new Date(d.ts).toLocaleTimeString()}</td>
+        <td class="mono">${esc(d.virtual_model)}</td>
+        <td><span class="pill fam-${esc(fam)}">${esc(d.final_model)}</span>${sw}${fb}</td>
+        <td class="mono">${esc(d.reason)}</td>
+        <td class="mono">~${Math.round((d.estimated_tokens || 0) / 1000)}k tok</td>
+        <td class="mono">${d.triage_ms || 0} ms</td>
+        <td class="mono">${d.status || '-'}</td>
+        <td class="prompt" title="${esc(d.prompt_preview || '')}">${esc(d.prompt_preview || '')}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="8" class="mono" style="color:var(--muted);">No routing decisions recorded yet. Select <b>smart-auto</b> in your client!</td></tr>';
+  } catch {}
+}
+
+function applyHostTheme() {
+  let theme = '';
+  try {
+    const pr = window.parent && window.parent !== window && window.parent.document && window.parent.document.documentElement;
+    if (pr) {
+      const attr = String(pr.getAttribute('data-theme') || '').trim().toLowerCase();
+      const cls = String(pr.className || '').toLowerCase();
+      if (attr === 'dark' || cls.includes('dark') || cls.includes('black')) theme = 'dark';
+      else if (attr === 'white' || cls.includes('white')) theme = 'white';
+      else if (attr === 'light' || cls.includes('light')) theme = 'light';
+    }
+  } catch {}
+  if (!theme) {
+    try { theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; } catch { theme = 'light'; }
+  }
+  document.documentElement.dataset.hostTheme = theme;
+  document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
+}
+
+function observeHostTheme() {
+  applyHostTheme();
+  try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyHostTheme); } catch {}
+  try {
+    const pr = window.parent && window.parent !== window && window.parent.document && window.parent.document.documentElement;
+    if (pr) new MutationObserver(applyHostTheme).observe(pr, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+  } catch {}
+}
+
+observeHostTheme();
+document.getElementById('mgmtKeyInput').value = mgmtKey;
+loadAll();
+setInterval(() => { if (activeTab === 'decisions') loadDecisions(); }, 3000);
+</script>
+</body>
+</html>
