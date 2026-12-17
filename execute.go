@@ -107,6 +107,7 @@ func newSmartAutoRouterPlugin(configYAML []byte, prev *smartAutoRouterPlugin) (*
 		Version:          pluginVersion,
 		Author:           "girayk",
 		GitHubRepository: pluginRepo,
+		Logo:             mgmtLogoPath,
 		ConfigFields: []pluginapi.ConfigField{
 			{Name: "enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable Smart Auto Router."},
 			{Name: "log_path", Type: pluginapi.ConfigFieldTypeString, Description: "JSONL path for routing decision logs."},

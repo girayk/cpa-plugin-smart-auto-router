@@ -12,9 +12,13 @@ import (
 //go:embed dashboard.html
 var routerDashboardHTML []byte
 
+//go:embed logo.png
+var routerLogoPNG []byte
+
 const (
 	mgmtBasePath      = "/v0/management/plugins/" + pluginID
 	mgmtDashboardPath = "/v0/resource/plugins/" + pluginID + "/config"
+	mgmtLogoPath      = "/v0/resource/plugins/" + pluginID + "/logo.png"
 )
 
 type managementRegistrationResponse struct {
@@ -30,8 +34,8 @@ type managementRoute struct {
 
 type resourceRoute struct {
 	Path        string `json:"Path"`
-	Menu        string `json:"Menu"`
-	Description string `json:"Description"`
+	Menu        string `json:"Menu,omitempty"`
+	Description string `json:"Description,omitempty"`
 }
 
 func smartRouterManagementRegistration() managementRegistrationResponse {
@@ -51,6 +55,9 @@ func smartRouterManagementRegistration() managementRegistrationResponse {
 				Menu:        "Smart Auto Router",
 				Description: "Configure auto-router model tiers, roles, triage models, and inspect live routing decisions.",
 			},
+			{
+				Path: "/logo.png",
+			},
 		},
 	}
 }
@@ -64,6 +71,17 @@ func handleManagementRequest(p *smartAutoRouterPlugin, host modelHost, req plugi
 			StatusCode: http.StatusOK,
 			Headers:    http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
 			Body:       routerDashboardHTML,
+		}
+	}
+
+	if path == mgmtLogoPath {
+		return pluginapi.ManagementResponse{
+			StatusCode: http.StatusOK,
+			Headers: http.Header{
+				"Content-Type":  []string{"image/png"},
+				"Cache-Control": []string{"public, max-age=86400"},
+			},
+			Body: routerLogoPNG,
 		}
 	}
 
