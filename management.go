@@ -40,6 +40,10 @@ func smartRouterManagementRegistration() managementRegistrationResponse {
 			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/catalog", Description: "List live chat models registered in CLIProxyAPI."},
 			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/effective-config", Description: "Read saved config alongside auto-discovered effective model assignments."},
 			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/decisions", Description: "List recent Smart Auto Router decisions and active session counts."},
+			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/metrics", Description: "Read in-memory routing metrics, per-model distribution, and active cooldowns."},
+			{Method: http.MethodPost, Path: "/plugins/" + pluginID + "/metrics/reset", Description: "Reset in-memory routing metrics counters."},
+			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/cooldowns", Description: "List currently active model circuit-breaker cooldowns."},
+			{Method: http.MethodPost, Path: "/plugins/" + pluginID + "/cooldowns/reset", Description: "Clear all active cooldowns, or a single model passed via JSON body or query."},
 		},
 		Resources: []resourceRoute{
 			{
@@ -53,6 +57,7 @@ func smartRouterManagementRegistration() managementRegistrationResponse {
 
 func handleManagementRequest(p *smartAutoRouterPlugin, host modelHost, req pluginapi.ManagementRequest) pluginapi.ManagementResponse {
 	path := strings.TrimRight(strings.TrimSpace(req.Path), "/")
+	method := strings.ToUpper(strings.TrimSpace(req.Method))
 
 	if path == mgmtDashboardPath {
 		return pluginapi.ManagementResponse{
@@ -114,6 +119,84 @@ func handleManagementRequest(p *smartAutoRouterPlugin, host modelHost, req plugi
 		return jsonMgmtResponse(http.StatusOK, map[string]any{
 			"active_sessions": activeSessions,
 			"decisions":       list,
+		})
+	}
+
+	if path == mgmtBasePath+"/metrics" {
+		if method != "" && method != http.MethodGet {
+			return jsonMgmtResponse(http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		}
+		if p == nil {
+			return jsonMgmtResponse(http.StatusOK, newMetricsCollector().Snapshot(0, nil))
+		}
+		p.mu.Lock()
+		activeSessions := len(p.sessions)
+		p.mu.Unlock()
+		return jsonMgmtResponse(http.StatusOK, p.metrics.Snapshot(activeSessions, p.cooldowns))
+	}
+
+	if path == mgmtBasePath+"/metrics/reset" {
+		if method != http.MethodPost {
+			return jsonMgmtResponse(http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		}
+		if p == nil {
+			return jsonMgmtResponse(http.StatusOK, map[string]any{"ok": true, "reset_at": 0})
+		}
+		resetAt := p.metrics.Reset()
+		return jsonMgmtResponse(http.StatusOK, map[string]any{"ok": true, "reset_at": resetAt})
+	}
+
+	if path == mgmtBasePath+"/cooldowns" {
+		if method != "" && method != http.MethodGet {
+			return jsonMgmtResponse(http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		}
+		if p == nil {
+			def := defaultRouterConfig()
+			return jsonMgmtResponse(http.StatusOK, map[string]any{
+				"count":              0,
+				"cooldowns":          []cooldownInfo{},
+				"cooldown_seconds":   def.CooldownSeconds,
+				"cooldown_threshold": def.CooldownThreshold,
+			})
+		}
+		p.mu.Lock()
+		cfg := p.config
+		p.mu.Unlock()
+		list := p.cooldowns.ActiveCooldowns()
+		return jsonMgmtResponse(http.StatusOK, map[string]any{
+			"count":              len(list),
+			"cooldowns":          list,
+			"cooldown_seconds":   cfg.CooldownSeconds,
+			"cooldown_threshold": cfg.CooldownThreshold,
+		})
+	}
+
+	if path == mgmtBasePath+"/cooldowns/reset" {
+		if method != http.MethodPost {
+			return jsonMgmtResponse(http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		}
+		if p == nil {
+			return jsonMgmtResponse(http.StatusOK, map[string]any{"ok": true, "cleared": 0, "cooldowns": []cooldownInfo{}})
+		}
+		var model string
+		if len(req.Body) > 0 {
+			var body struct {
+				Model string `json:"model"`
+			}
+			if err := json.Unmarshal(req.Body, &body); err != nil {
+				return jsonMgmtResponse(http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+			}
+			model = strings.TrimSpace(body.Model)
+		}
+		if model == "" && req.Query != nil {
+			model = strings.TrimSpace(req.Query.Get("model"))
+		}
+		cleared := p.cooldowns.Reset(model)
+		return jsonMgmtResponse(http.StatusOK, map[string]any{
+			"ok":        true,
+			"cleared":   cleared,
+			"model":     model,
+			"cooldowns": p.cooldowns.ActiveCooldowns(),
 		})
 	}
 

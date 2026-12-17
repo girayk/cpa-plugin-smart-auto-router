@@ -53,19 +53,22 @@ type taskFeatures struct {
 }
 
 type routingDecision struct {
-	SessionKey     string
-	Session        sessionState
-	Analysis       payloadAnalysis
-	SelectedModel  string
-	SelectedFamily string
-	SelectedTier   string
-	PreviousFamily string
-	FamilySwitched bool
-	Reason         string
-	Features       *taskFeatures
-	TriageMs       int64
-	Overrides      overrideResult
-	Candidates     []string
+	SessionKey      string
+	Session         sessionState
+	Analysis        payloadAnalysis
+	SelectedModel   string
+	SelectedFamily  string
+	SelectedTier    string
+	PreviousFamily  string
+	FamilySwitched  bool
+	CooldownSkipped int
+	CacheHit        bool
+	Escalated       bool
+	Reason          string
+	Features        *taskFeatures
+	TriageMs        int64
+	Overrides       overrideResult
+	Candidates      []string
 }
 
 type catalogModel struct {
@@ -708,7 +711,7 @@ Rules:
 - Err on the side of higher complexity when uncertain (quality matters more than speed).
 - Output raw JSON only, no markdown fences.`
 
-func runInternalTriage(host modelHost, cfg routerConfig, availableSet map[string]bool, userText string, session sessionState, estTokens int) *taskFeatures {
+func runInternalTriage(host modelHost, cfg routerConfig, availableSet map[string]bool, userText string, session sessionState, estTokens int, cooldowns *cooldownTracker, metrics *metricsCollector) *taskFeatures {
 	if !cfg.Triage.Enabled || host == nil || len(cfg.Triage.Models) == 0 {
 		return nil
 	}
@@ -739,6 +742,10 @@ func runInternalTriage(host modelHost, cfg routerConfig, availableSet map[string
 	if len(candidates) == 0 {
 		candidates = cfg.Triage.Models
 	}
+	candidates, skipped, _ := cooldowns.FilterCandidates(candidates)
+	if len(skipped) > 0 {
+		metrics.RecordCooldownSkips(len(skipped))
+	}
 
 	for _, triageModel := range candidates {
 		reqBody, _ := json.Marshal(map[string]any{
@@ -759,9 +766,16 @@ func runInternalTriage(host modelHost, cfg routerConfig, availableSet map[string
 			Stream:        false,
 			Body:          reqBody,
 		})
-		if err != nil || (resp.StatusCode != 0 && (resp.StatusCode < 200 || resp.StatusCode >= 300)) {
+		elapsedMs := time.Since(started).Milliseconds()
+		metrics.RecordTriage(elapsedMs)
+		status := extractErrorStatus(resp.StatusCode, err)
+		if err != nil || (status != 0 && (status < 200 || status >= 300)) {
+			if isTransientFailure(status, err) {
+				cooldowns.RecordFailure(triageModel, status, failureReason(status, err, resp.Body), resp.Headers)
+			}
 			continue
 		}
+		cooldowns.RecordSuccess(triageModel)
 		var parsedResp struct {
 			Choices []struct {
 				Message struct {
@@ -795,13 +809,13 @@ func runInternalTriage(host modelHost, cfg routerConfig, availableSet map[string
 			feat.Confidence = 0.80
 		}
 		feat.Source = "llm:" + triageModel
-		feat.TriageMs = time.Since(started).Milliseconds()
+		feat.TriageMs = elapsedMs
 		return &feat
 	}
 	return nil
 }
 
-func chooseModelFromFeatures(vm virtualModelSpec, features taskFeatures, overrides overrideResult, session sessionState, estTokens int, cfg routerConfig) (model, family, tier, reason string) {
+func chooseModelFromFeatures(vm virtualModelSpec, features taskFeatures, overrides overrideResult, session sessionState, estTokens int, cfg routerConfig, cooldowns *cooldownTracker) (model, family, tier, reason string) {
 	if overrides.ExactModel != "" {
 		return overrides.ExactModel, detectFamily(overrides.ExactModel), "high", "override:" + strings.Join(overrides.MatchedTags, ",")
 	}
@@ -891,7 +905,7 @@ func chooseModelFromFeatures(vm virtualModelSpec, features taskFeatures, overrid
 	if features.IsContinuation && session.ActiveFamily != "" && estTokens >= cfg.Thresholds.WarmCacheMinTokens {
 		if _, ok := cfg.Families[session.ActiveFamily]; ok {
 			m := cfg.familyModel(session.ActiveFamily, desiredTier)
-			if m != "" {
+			if m != "" && !cooldowns.IsCoolingDown(m) {
 				return m, session.ActiveFamily, desiredTier, fmt.Sprintf("sticky_continuation(cache_warm:%dtok,c%d)", estTokens, effComplexity)
 			}
 		}

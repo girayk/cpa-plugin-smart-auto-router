@@ -86,7 +86,10 @@
   .nav-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
   .btn { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500; }
   .btn:hover { border-color: var(--accent); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn.primary { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); font-weight: 600; }
+  .btn.danger { color: var(--danger); border-color: var(--danger); }
+  .btn.danger:hover:not(:disabled) { background: rgba(180, 35, 24, 0.10); }
   .btn.sm { padding: 4px 10px; font-size: 12px; }
   .btn.active { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); font-weight: 600; }
   .auth-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
@@ -96,6 +99,8 @@
   .status-note.err { color: var(--danger); }
   .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
   .panel h2 { margin: 0 0 10px; font-size: 15px; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .panel-head h2 { margin: 0; }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
   .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
   label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
@@ -117,7 +122,21 @@
   .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
   .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
   .metric { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .metric.warn { color: var(--warn); }
+  .metric.danger { color: var(--danger); }
+  .metric-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
   .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .bar-list { display: flex; flex-direction: column; gap: 10px; }
+  .bar-row { display: flex; flex-direction: column; gap: 4px; }
+  .bar-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
+  .bar-track { height: 8px; border-radius: 999px; background: var(--card-alt); border: 1px solid var(--border); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); min-width: 2px; transition: width 0.2s ease; }
+  .bar-fill.fam-claude { background: var(--claude); }
+  .bar-fill.fam-gemini { background: var(--gemini); }
+  .bar-fill.fam-codex { background: var(--codex); }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+  .badge-warn { display: inline-block; padding: 2px 7px; border-radius: 999px; background: rgba(154, 74, 6, 0.14); color: var(--warn); font-size: 11px; font-weight: 600; }
+  .badge-danger { display: inline-block; padding: 2px 7px; border-radius: 999px; background: rgba(180, 35, 24, 0.14); color: var(--danger); font-size: 11px; font-weight: 600; }
   table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 13px; }
   th, td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
@@ -141,6 +160,7 @@
     <div class="nav-tabs">
       <button class="btn active" id="tabBtnConfig" onclick="switchTab('config')">Configuration</button>
       <button class="btn" id="tabBtnDecisions" onclick="switchTab('decisions')">Live Decisions</button>
+      <button class="btn" id="tabBtnMetrics" onclick="switchTab('metrics')">Metrics</button>
     </div>
   </div>
 
@@ -176,6 +196,14 @@
         <label class="field">
           <span>Mega-Context Threshold Tokens</span>
           <input type="number" id="cfgMegaTokens" value="130000" />
+        </label>
+        <label class="field">
+          <span>Cooldown Seconds (0 = disabled)</span>
+          <input type="number" min="0" id="cfgCooldownSeconds" value="180" />
+        </label>
+        <label class="field">
+          <span>Cooldown Failure Threshold (429 = immediate)</span>
+          <input type="number" min="1" id="cfgCooldownThreshold" value="2" />
         </label>
       </div>
     </div>
@@ -244,6 +272,45 @@
     </div>
   </div>
 
+  <!-- METRICS TAB -->
+  <div id="viewMetrics" class="hidden">
+    <div class="toolbar">
+      <button class="btn sm" onclick="loadMetrics()">Refresh</button>
+      <button class="btn sm danger" onclick="resetMetrics()">Reset Metrics</button>
+      <span class="status-note" id="metricsMeta">Loading metrics...</span>
+    </div>
+    <div class="stat-grid" id="metricsStats"></div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Model Distribution</h2>
+        <span class="status-note" id="modelDistNote"></span>
+      </div>
+      <div class="bar-list" id="modelBars"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Active Circuit-Breaker Cooldowns</h2>
+        <button class="btn sm danger" id="btnClearCooldowns" onclick="clearCooldown('')" disabled>Clear Cooldowns</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Failures</th>
+              <th>Trips</th>
+              <th>Last Status</th>
+              <th>Reason</th>
+              <th>Remaining</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="cooldownRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -252,12 +319,15 @@ const CONFIG_API = '/v8/management/config/plugins/configs/smart-auto-router';
 const CATALOG_API = '/v0/management/plugins/smart-auto-router/catalog';
 const EFFECTIVE_API = '/v0/management/plugins/smart-auto-router/effective-config';
 const DECISIONS_API = '/v0/management/plugins/smart-auto-router/decisions';
+const METRICS_API = '/v0/management/plugins/smart-auto-router/metrics';
+const METRICS_RESET_API = '/v0/management/plugins/smart-auto-router/metrics/reset';
+const COOLDOWNS_RESET_API = '/v0/management/plugins/smart-auto-router/cooldowns/reset';
 const KEY_STORAGE = 'cpa_smart_router_key';
 
 let mgmtKey = sessionStorage.getItem(KEY_STORAGE) || sessionStorage.getItem('cpa_llm_council_mgmt_key') || localStorage.getItem('cpa_management_key') || '';
 let configETag = '';
 let catalogModels = [];
-let configState = { enabled: true, log_path: '', triage: { enabled: true, models: [], min_confidence: 0.72 }, thresholds: { warm_cache_min_tokens: 12000, mega_context_tokens: 130000 }, families: {}, roles: {}, virtual_models: [], fallbacks: {} };
+let configState = { enabled: true, log_path: '', cooldown_seconds: 180, cooldown_threshold: 2, triage: { enabled: true, models: [], min_confidence: 0.72 }, thresholds: { warm_cache_min_tokens: 12000, mega_context_tokens: 130000 }, families: {}, roles: {}, virtual_models: [], fallbacks: {} };
 let effectiveState = null;
 let rawRemoteConfig = {};
 let activeTab = 'config';
@@ -284,9 +354,12 @@ function switchTab(tab) {
   activeTab = tab;
   document.getElementById('viewConfig').classList.toggle('hidden', tab !== 'config');
   document.getElementById('viewDecisions').classList.toggle('hidden', tab !== 'decisions');
+  document.getElementById('viewMetrics').classList.toggle('hidden', tab !== 'metrics');
   document.getElementById('tabBtnConfig').classList.toggle('active', tab === 'config');
   document.getElementById('tabBtnDecisions').classList.toggle('active', tab === 'decisions');
+  document.getElementById('tabBtnMetrics').classList.toggle('active', tab === 'metrics');
   if (tab === 'decisions') loadDecisions();
+  if (tab === 'metrics') loadMetrics();
 }
 
 function connectWithKey() {
@@ -344,6 +417,8 @@ async function loadAll() {
     document.getElementById('cfgLogPath').value = configState.log_path || '';
     document.getElementById('cfgWarmTokens').value = Number(configState.thresholds?.warm_cache_min_tokens || 12000);
     document.getElementById('cfgMegaTokens').value = Number(configState.thresholds?.mega_context_tokens || 130000);
+    document.getElementById('cfgCooldownSeconds').value = Number(configState.cooldown_seconds ?? 180);
+    document.getElementById('cfgCooldownThreshold').value = Number(configState.cooldown_threshold ?? 2);
     document.getElementById('cfgTriageEnabled').checked = Boolean(configState.triage?.enabled ?? true);
     document.getElementById('cfgTriageConf').value = Number(configState.triage?.min_confidence || 0.72);
 
@@ -353,6 +428,8 @@ async function loadAll() {
     renderTriagePicker();
     renderFamilies();
     renderRoles();
+    if (activeTab === 'decisions') loadDecisions();
+    if (activeTab === 'metrics') loadMetrics();
   } catch (err) {
     st.className = 'status-note err';
     st.textContent = 'Load failed: ' + err.message;
@@ -362,11 +439,14 @@ async function loadAll() {
 function renderSummary() {
   const eff = effectiveState || configState;
   const fams = Object.keys(eff.families || {});
+  const cdSec = Number(eff.cooldown_seconds ?? 180);
+  const cdThr = Number(eff.cooldown_threshold ?? 2);
+  const cdText = cdSec > 0 ? `${cdSec}s base (threshold ${cdThr}, 429 immediate, backoff cap 900s)` : 'Disabled';
   const lines = [
     `Virtual Models: ${(eff.virtual_models || []).map(v => v.id).join(', ')}`,
     `Active Triage: ${(eff.triage?.models || []).join(' -> ') || 'heuristic fallback only'}`,
     `Default Family: ${eff.roles?.default_family || 'auto'} | Mega-Context: ${eff.roles?.mega_context_model || 'auto'} | Review (after Claude): ${eff.roles?.review_when_last_claude || 'auto'} | Stuck Escalation: ${eff.roles?.stuck_escalation_from_claude || 'auto'}`,
-    `Discovered Families (${fams.length}): ${fams.join(', ') || 'none'}`,
+    `Discovered Families (${fams.length}): ${fams.join(', ') || 'none'} | Circuit Breaker: ${cdText}`,
   ];
   document.getElementById('poolSummary').innerHTML = lines.map(l => `<div>${esc(l)}</div>`).join('');
 }
@@ -471,11 +551,24 @@ window.clearToAutoDiscover = () => {
   showToast('Reset to automatic live-catalog discovery');
 };
 
+function parseCooldownInputs() {
+  const rawSec = document.getElementById('cfgCooldownSeconds').value.trim();
+  const parsedSec = rawSec === '' ? 180 : Math.floor(Number(rawSec));
+  const cooldownSeconds = Number.isFinite(parsedSec) ? Math.max(0, parsedSec) : 180;
+  const rawThr = document.getElementById('cfgCooldownThreshold').value.trim();
+  const parsedThr = rawThr === '' ? 2 : Math.floor(Number(rawThr));
+  const cooldownThreshold = Number.isFinite(parsedThr) && parsedThr >= 1 ? parsedThr : 2;
+  return { cooldownSeconds, cooldownThreshold };
+}
+
 function buildPayload() {
+  const { cooldownSeconds, cooldownThreshold } = parseCooldownInputs();
   return {
     ...rawRemoteConfig,
     enabled: document.getElementById('cfgEnabled').checked,
     log_path: document.getElementById('cfgLogPath').value.trim(),
+    cooldown_seconds: cooldownSeconds,
+    cooldown_threshold: cooldownThreshold,
     triage: {
       enabled: document.getElementById('cfgTriageEnabled').checked,
       models: configState.triage?.models || [],
@@ -526,6 +619,8 @@ async function copyYAML() {
     `      enabled: ${p.enabled}`,
   ];
   if (p.log_path) lines.push(`      log_path: ${JSON.stringify(p.log_path)}`);
+  lines.push(`      cooldown_seconds: ${p.cooldown_seconds}`);
+  lines.push(`      cooldown_threshold: ${p.cooldown_threshold}`);
   lines.push('      triage:');
   lines.push(`        enabled: ${p.triage.enabled}`);
   lines.push(`        min_confidence: ${p.triage.min_confidence}`);
@@ -579,10 +674,11 @@ async function loadDecisions() {
       const fam = d.selected_family || 'other';
       const sw = d.family_switched ? ' <span class="switch">⇄ switch</span>' : '';
       const fb = d.fallback_used ? ' <span class="switch">⚠ fallback</span>' : '';
+      const cs = d.cooldown_skipped > 0 ? ' <span class="switch">⏭ cooldown skip</span>' : '';
       return `<tr>
         <td class="mono">${new Date(d.ts).toLocaleTimeString()}</td>
         <td class="mono">${esc(d.virtual_model)}</td>
-        <td><span class="pill fam-${esc(fam)}">${esc(d.final_model)}</span>${sw}${fb}</td>
+        <td><span class="pill fam-${esc(fam)}">${esc(d.final_model)}</span>${sw}${fb}${cs}</td>
         <td class="mono">${esc(d.reason)}</td>
         <td class="mono">~${Math.round((d.estimated_tokens || 0) / 1000)}k tok</td>
         <td class="mono">${d.triage_ms || 0} ms</td>
@@ -621,10 +717,134 @@ function observeHostTheme() {
   } catch {}
 }
 
+function detectModelFamilyClass(model) {
+  const m = String(model || '').toLowerCase();
+  if (m.includes('claude') || m.includes('opus') || m.includes('sonnet') || m.includes('haiku')) return 'fam-claude';
+  if (m.includes('gemini')) return 'fam-gemini';
+  if (m.includes('codex') || m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'fam-codex';
+  return '';
+}
+
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds || 0)));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
+}
+
+async function loadMetrics() {
+  const meta = document.getElementById('metricsMeta');
+  try {
+    const res = await apiFetch(METRICS_API);
+    if (res.status === 401) {
+      meta.className = 'status-note err';
+      meta.textContent = 'Unauthorized — enter your management key above.';
+      return;
+    }
+    if (!res.ok) {
+      meta.className = 'status-note err';
+      meta.textContent = `Failed to load metrics (HTTP ${res.status})`;
+      return;
+    }
+    const d = await res.json();
+    const cooldowns = Array.isArray(d.active_cooldowns) ? d.active_cooldowns : [];
+    const models = Array.isArray(d.models) ? d.models : [];
+    const sinceTs = d.reset_at || d.started_at;
+    meta.className = 'status-note';
+    meta.textContent = sinceTs
+      ? `Since ${new Date(sinceTs).toLocaleString()} · Updated ${new Date().toLocaleTimeString()}`
+      : `Updated ${new Date().toLocaleTimeString()}`;
+
+    const errClass = (d.errors || 0) > 0 ? ' danger' : '';
+    const cdClass = cooldowns.length > 0 ? ' warn' : '';
+    document.getElementById('metricsStats').innerHTML =
+      `<div class="stat-card"><div class="label">Total Requests</div><div class="metric">${d.total_requests || 0}</div><div class="metric-sub">${d.active_sessions || 0} active sessions</div></div>` +
+      `<div class="stat-card"><div class="label">Avg Triage Latency</div><div class="metric">${d.avg_triage_ms || 0} ms</div><div class="metric-sub">${d.triage_calls || 0} triage calls</div></div>` +
+      `<div class="stat-card"><div class="label">Fallbacks</div><div class="metric">${d.fallbacks || 0}</div><div class="metric-sub">${d.family_switches || 0} family switches</div></div>` +
+      `<div class="stat-card"><div class="label">Cooldown Skips</div><div class="metric">${d.cooldown_skips || 0}</div><div class="metric-sub">bypassed healthy-first</div></div>` +
+      `<div class="stat-card"><div class="label">Cache Hit Rate</div><div class="metric">${d.cache_hit_rate || 0}%</div><div class="metric-sub">${d.cache_hits || 0} sticky hits</div></div>` +
+      `<div class="stat-card"><div class="label">Escalations</div><div class="metric">${d.escalations || 0}</div><div class="metric-sub">stuck jumps</div></div>` +
+      `<div class="stat-card"><div class="label">Upstream Errors</div><div class="metric${errClass}">${d.errors || 0}</div><div class="metric-sub">429: ${d.errors_429 || 0} · 5xx: ${d.errors_5xx || 0}${d.errors_other ? ' · other: ' + d.errors_other : ''}</div></div>` +
+      `<div class="stat-card"><div class="label">Active Cooldowns</div><div class="metric${cdClass}">${cooldowns.length}</div><div class="metric-sub">circuit breakers open</div></div>`;
+
+    document.getElementById('modelDistNote').textContent = models.length ? `${models.length} models selected` : '';
+    document.getElementById('modelBars').innerHTML = models.length
+      ? models.map(m => {
+          const share = Math.max(0, Math.min(100, Number(m.share || 0)));
+          const famCls = detectModelFamilyClass(m.model);
+          return `<div class="bar-row">
+            <div class="bar-meta">
+              <span class="mono">${esc(m.model)}</span>
+              <span class="mono" style="color:var(--muted);">${m.count} (${share}%)</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill ${famCls}" style="width:${share}%;"></div></div>
+          </div>`;
+        }).join('')
+      : '<div class="mono" style="color:var(--muted);">No routed requests recorded yet.</div>';
+
+    document.getElementById('btnClearCooldowns').disabled = cooldowns.length === 0;
+    document.getElementById('cooldownRows').innerHTML = cooldowns.length
+      ? cooldowns.map(c => {
+          const badge = c.last_status === 429 ? 'badge-warn' : 'badge-danger';
+          const statusLabel = c.last_status ? `HTTP ${c.last_status}` : 'Error';
+          return `<tr>
+            <td class="mono">${esc(c.model)}</td>
+            <td class="mono">${c.failures || 0}</td>
+            <td class="mono">${c.trips || 0}</td>
+            <td><span class="${badge}">${esc(statusLabel)}</span></td>
+            <td class="prompt" title="${esc(c.last_reason || '')}">${esc(c.last_reason || '-')}</td>
+            <td class="mono" title="Expires ${new Date(c.expires_at).toLocaleTimeString()}">${formatDuration(c.remaining_seconds)}</td>
+            <td><button class="btn sm" data-model="${esc(c.model)}" onclick="clearCooldown(this.dataset.model)">Clear</button></td>
+          </tr>`;
+        }).join('')
+      : '<tr><td colspan="7" class="mono" style="color:var(--muted);">All models healthy — no active cooldowns.</td></tr>';
+  } catch (err) {
+    meta.className = 'status-note err';
+    meta.textContent = 'Metrics load failed: ' + err.message;
+  }
+}
+
+async function resetMetrics() {
+  try {
+    const res = await apiFetch(METRICS_RESET_API, { method: 'POST' });
+    if (!res.ok) {
+      showToast(`Reset metrics failed (HTTP ${res.status})`);
+      return;
+    }
+    showToast('Routing metrics reset');
+    loadMetrics();
+  } catch (err) {
+    showToast('Reset metrics error: ' + err.message);
+  }
+}
+
+async function clearCooldown(model) {
+  try {
+    const opts = { method: 'POST' };
+    if (model) {
+      opts.headers = { 'Content-Type': 'application/json' };
+      opts.body = JSON.stringify({ model });
+    }
+    const res = await apiFetch(COOLDOWNS_RESET_API, opts);
+    if (!res.ok) {
+      showToast(`Clear cooldown failed (HTTP ${res.status})`);
+      return;
+    }
+    showToast(model ? `Cleared cooldown for ${model}` : 'Cleared all active cooldowns');
+    loadMetrics();
+  } catch (err) {
+    showToast('Clear cooldown error: ' + err.message);
+  }
+}
+
 observeHostTheme();
 document.getElementById('mgmtKeyInput').value = mgmtKey;
 loadAll();
-setInterval(() => { if (activeTab === 'decisions') loadDecisions(); }, 3000);
+setInterval(() => {
+  if (activeTab === 'decisions') loadDecisions();
+  if (activeTab === 'metrics') loadMetrics();
+}, 3000);
 </script>
 </body>
 </html>

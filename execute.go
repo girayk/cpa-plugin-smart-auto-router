@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -40,6 +41,7 @@ type decisionRecord struct {
 	PreviousFamily  string        `json:"previous_family,omitempty"`
 	FamilySwitched  bool          `json:"family_switched"`
 	FallbackUsed    bool          `json:"fallback_used"`
+	CooldownSkipped int           `json:"cooldown_skipped,omitempty"`
 	Reason          string        `json:"reason"`
 	EstimatedTokens int           `json:"estimated_tokens"`
 	TriageMs        int64         `json:"triage_ms"`
@@ -66,6 +68,8 @@ type smartAutoRouterPlugin struct {
 	config    routerConfig
 	sessions  map[string]sessionState
 	decisions []decisionRecord
+	cooldowns *cooldownTracker
+	metrics   *metricsCollector
 }
 
 func newSmartAutoRouterPlugin(configYAML []byte, prev *smartAutoRouterPlugin) (*smartAutoRouterPlugin, pluginapi.Metadata, error) {
@@ -77,6 +81,8 @@ func newSmartAutoRouterPlugin(configYAML []byte, prev *smartAutoRouterPlugin) (*
 		config:    cfg,
 		sessions:  make(map[string]sessionState),
 		decisions: make([]decisionRecord, 0, 64),
+		cooldowns: newCooldownTracker(cfg.CooldownSeconds, cfg.CooldownThreshold),
+		metrics:   newMetricsCollector(),
 	}
 	if prev != nil {
 		prev.mu.Lock()
@@ -84,7 +90,16 @@ func newSmartAutoRouterPlugin(configYAML []byte, prev *smartAutoRouterPlugin) (*
 			p.sessions[k] = v
 		}
 		p.decisions = append(p.decisions, prev.decisions...)
+		prevCooldowns := prev.cooldowns
+		prevMetrics := prev.metrics
 		prev.mu.Unlock()
+		if prevCooldowns != nil {
+			prevCooldowns.UpdateConfig(cfg.CooldownSeconds, cfg.CooldownThreshold)
+			p.cooldowns = prevCooldowns
+		}
+		if prevMetrics != nil {
+			p.metrics = prevMetrics
+		}
 	}
 
 	meta := pluginapi.Metadata{
@@ -95,6 +110,8 @@ func newSmartAutoRouterPlugin(configYAML []byte, prev *smartAutoRouterPlugin) (*
 		ConfigFields: []pluginapi.ConfigField{
 			{Name: "enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable Smart Auto Router."},
 			{Name: "log_path", Type: pluginapi.ConfigFieldTypeString, Description: "JSONL path for routing decision logs."},
+			{Name: "cooldown_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "Base circuit-breaker cooldown duration in seconds after transient failures (0 disables cooldown)."},
+			{Name: "cooldown_threshold", Type: pluginapi.ConfigFieldTypeInteger, Description: "Consecutive transient failures required to trip a cooldown (HTTP 429 trips immediately)."},
 			{Name: "triage", Type: pluginapi.ConfigFieldTypeObject, Description: "Internal fast LLM feature extractor configuration."},
 			{Name: "thresholds", Type: pluginapi.ConfigFieldTypeObject, Description: "Warm cache and mega-context token thresholds."},
 			{Name: "families", Type: pluginapi.ConfigFieldTypeObject, Description: "Per-family tier models (low/medium/high/xhigh). Leave empty for automatic live-catalog discovery."},
@@ -230,16 +247,32 @@ func (p *smartAutoRouterPlugin) decide(req pluginapi.ExecutorRequest, bodyInfo e
 
 	if analysis.IsToolLoop && sess.ActiveModel != "" {
 		candidates := resolveLiveCandidates(sess.ActiveModel, cfg, liveModels)
+		if len(candidates) == 0 || candidates[0] == "" {
+			return routingDecision{}, cfg, fmt.Errorf("no eligible models found in CLIProxyAPI catalog")
+		}
+		firstBefore := candidates[0]
+		candidates, skipped, allCooled := p.cooldowns.FilterCandidates(candidates)
+		if len(skipped) > 0 {
+			p.metrics.RecordCooldownSkips(len(skipped))
+		}
+		reason := "tool_loop_lock"
+		if len(skipped) > 0 && candidates[0] != firstBefore {
+			reason += fmt.Sprintf("->cooldown_skip(%s)", candidates[0])
+		} else if allCooled {
+			reason += fmt.Sprintf("->cooldown_deadlock(%s)", candidates[0])
+		}
+		selFam := detectFamily(candidates[0])
 		return routingDecision{
-			SessionKey:     sessionKey,
-			Session:        sess,
-			Analysis:       analysis,
-			SelectedModel:  candidates[0],
-			SelectedFamily: detectFamily(candidates[0]),
-			PreviousFamily: sess.ActiveFamily,
-			FamilySwitched: false,
-			Reason:         "tool_loop_lock",
-			Candidates:     candidates,
+			SessionKey:      sessionKey,
+			Session:         sess,
+			Analysis:        analysis,
+			SelectedModel:   candidates[0],
+			SelectedFamily:  selFam,
+			PreviousFamily:  sess.ActiveFamily,
+			FamilySwitched:  sess.ActiveFamily != "" && sess.ActiveFamily != selFam,
+			CooldownSkipped: len(skipped),
+			Reason:          reason,
+			Candidates:      candidates,
 		}, cfg, nil
 	}
 
@@ -249,7 +282,7 @@ func (p *smartAutoRouterPlugin) decide(req pluginapi.ExecutorRequest, bodyInfo e
 	var feat *taskFeatures
 	var triageMs int64
 	if !skipTriage {
-		if llmFeat := runInternalTriage(host, cfg, availableSet, analysis.LastUserText, sess, analysis.EstimatedTokens); llmFeat != nil {
+		if llmFeat := runInternalTriage(host, cfg, availableSet, analysis.LastUserText, sess, analysis.EstimatedTokens, p.cooldowns, p.metrics); llmFeat != nil {
 			feat = llmFeat
 			triageMs = llmFeat.TriageMs
 		}
@@ -259,31 +292,46 @@ func (p *smartAutoRouterPlugin) decide(req pluginapi.ExecutorRequest, bodyInfo e
 		feat = &h
 	}
 
-	model, _, tier, reason := chooseModelFromFeatures(vm, *feat, overrides, sess, analysis.EstimatedTokens, cfg)
+	model, _, tier, reason := chooseModelFromFeatures(vm, *feat, overrides, sess, analysis.EstimatedTokens, cfg, p.cooldowns)
+	cacheHit := strings.HasPrefix(reason, "sticky_continuation")
+	escalated := strings.HasPrefix(reason, "stuck_escalation")
 	candidates := resolveLiveCandidates(model, cfg, liveModels)
 	if len(candidates) == 0 || candidates[0] == "" {
 		return routingDecision{}, cfg, fmt.Errorf("no eligible models found in CLIProxyAPI catalog")
 	}
+	liveFirst := candidates[0]
+	if liveFirst != model && model != "" {
+		reason = reason + fmt.Sprintf("->live(%s)", liveFirst)
+	}
+	candidates, skipped, allCooled := p.cooldowns.FilterCandidates(candidates)
+	if len(skipped) > 0 {
+		p.metrics.RecordCooldownSkips(len(skipped))
+	}
 	primary := candidates[0]
 	primaryFam := detectFamily(primary)
-	if primary != model && model != "" {
-		reason = reason + fmt.Sprintf("->live(%s)", primary)
+	if len(skipped) > 0 && primary != liveFirst {
+		reason = reason + fmt.Sprintf("->cooldown_skip(%s)", primary)
+	} else if allCooled {
+		reason = reason + fmt.Sprintf("->cooldown_deadlock(%s)", primary)
 	}
 
 	return routingDecision{
-		SessionKey:     sessionKey,
-		Session:        sess,
-		Analysis:       analysis,
-		SelectedModel:  primary,
-		SelectedFamily: primaryFam,
-		SelectedTier:   tier,
-		PreviousFamily: sess.ActiveFamily,
-		FamilySwitched: sess.ActiveFamily != "" && sess.ActiveFamily != primaryFam,
-		Reason:         reason,
-		Features:       feat,
-		TriageMs:       triageMs,
-		Overrides:      overrides,
-		Candidates:     candidates,
+		SessionKey:      sessionKey,
+		Session:         sess,
+		Analysis:        analysis,
+		SelectedModel:   primary,
+		SelectedFamily:  primaryFam,
+		SelectedTier:    tier,
+		PreviousFamily:  sess.ActiveFamily,
+		FamilySwitched:  sess.ActiveFamily != "" && sess.ActiveFamily != primaryFam,
+		CooldownSkipped: len(skipped),
+		CacheHit:        cacheHit,
+		Escalated:       escalated,
+		Reason:          reason,
+		Features:        feat,
+		TriageMs:        triageMs,
+		Overrides:       overrides,
+		Candidates:      candidates,
 	}, cfg, nil
 }
 
@@ -324,6 +372,7 @@ func (p *smartAutoRouterPlugin) commitOutcome(cfg routerConfig, dec routingDecis
 		PreviousFamily:  dec.PreviousFamily,
 		FamilySwitched:  switched,
 		FallbackUsed:    fallbackUsed,
+		CooldownSkipped: dec.CooldownSkipped,
 		Reason:          dec.Reason,
 		EstimatedTokens: dec.Analysis.EstimatedTokens,
 		TriageMs:        dec.TriageMs,
@@ -339,11 +388,13 @@ func (p *smartAutoRouterPlugin) commitOutcome(cfg routerConfig, dec routingDecis
 	}
 	p.mu.Unlock()
 
+	p.metrics.RecordRequest(finalModel, fallbackUsed, switched, dec.CacheHit, dec.Escalated)
+
 	if cfg.LogPath != "" {
 		go appendDecisionJSONL(cfg.LogPath, rec)
 	}
 	if host != nil {
-		host.Log("info", "smart-auto-router decision", map[string]any{
+		fields := map[string]any{
 			"virtual":  virtualModel,
 			"model":    finalModel,
 			"switched": switched,
@@ -352,7 +403,11 @@ func (p *smartAutoRouterPlugin) commitOutcome(cfg routerConfig, dec routingDecis
 			"tokens":   dec.Analysis.EstimatedTokens,
 			"triageMs": dec.TriageMs,
 			"status":   status,
-		})
+		}
+		if dec.CooldownSkipped > 0 {
+			fields["cooldownSkipped"] = dec.CooldownSkipped
+		}
+		host.Log("info", "smart-auto-router decision", fields)
 	}
 }
 
@@ -381,6 +436,15 @@ func cloneValues(v url.Values) url.Values {
 	return out
 }
 
+func hasHealthyCandidate(cooldowns *cooldownTracker, candidates []string) bool {
+	for _, c := range candidates {
+		if !cooldowns.IsCoolingDown(c) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *smartAutoRouterPlugin) executeWithHost(req pluginapi.ExecutorRequest, host modelHost) (pluginapi.ExecutorResponse, error) {
 	if host == nil {
 		return pluginapi.ExecutorResponse{}, statusError{status: http.StatusBadGateway, message: "host callback unavailable"}
@@ -393,6 +457,11 @@ func (p *smartAutoRouterPlugin) executeWithHost(req pluginapi.ExecutorRequest, h
 
 	var lastErr error
 	for idx, candidate := range dec.Candidates {
+		if idx > 0 && p.cooldowns.IsCoolingDown(candidate) && hasHealthyCandidate(p.cooldowns, dec.Candidates[idx+1:]) {
+			p.metrics.RecordCooldownSkips(1)
+			dec.CooldownSkipped++
+			continue
+		}
 		candFam := detectFamily(candidate)
 		stripThinking := dec.PreviousFamily != "" && dec.PreviousFamily != candFam
 		targetBody := prepareTargetRequestBody(bodyInfo.entryProtocol, bodyInfo.body, candidate, stripThinking, dec.Overrides.MatchedTags)
@@ -412,6 +481,7 @@ func (p *smartAutoRouterPlugin) executeWithHost(req pluginapi.ExecutorRequest, h
 			if status == 0 {
 				status = http.StatusOK
 			}
+			p.cooldowns.RecordSuccess(candidate)
 			p.commitOutcome(cfg, dec, req.Model, candidate, bodyInfo.entryProtocol, false, status, idx > 0, host)
 			hdrs := cloneHeader(resp.Headers)
 			if hdrs == nil {
@@ -430,13 +500,19 @@ func (p *smartAutoRouterPlugin) executeWithHost(req pluginapi.ExecutorRequest, h
 			}, nil
 		}
 
-		status := resp.StatusCode
+		status := extractErrorStatus(resp.StatusCode, execErr)
 		if execErr != nil {
 			lastErr = execErr
 		} else {
 			lastErr = statusError{status: status, message: fmt.Sprintf("model %s returned HTTP %d: %s", candidate, status, strings.TrimSpace(string(resp.Body)))}
 		}
-		if idx == len(dec.Candidates)-1 || (status != 0 && !retryableStatuses[status]) {
+		if !errors.Is(execErr, context.Canceled) {
+			p.metrics.RecordUpstreamError(status)
+			if isTransientFailure(status, execErr) {
+				p.cooldowns.RecordFailure(candidate, status, failureReason(status, execErr, resp.Body), resp.Headers)
+			}
+		}
+		if idx == len(dec.Candidates)-1 || (status != 0 && !isTransientFailure(status, execErr)) {
 			p.commitOutcome(cfg, dec, req.Model, candidate, bodyInfo.entryProtocol, false, status, idx > 0, host)
 			return pluginapi.ExecutorResponse{}, lastErr
 		}
@@ -459,6 +535,11 @@ func (p *smartAutoRouterPlugin) executeStreamWithHost(ctx context.Context, req p
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if idx > 0 && p.cooldowns.IsCoolingDown(candidate) && hasHealthyCandidate(p.cooldowns, dec.Candidates[idx+1:]) {
+			p.metrics.RecordCooldownSkips(1)
+			dec.CooldownSkipped++
+			continue
+		}
 		candFam := detectFamily(candidate)
 		stripThinking := dec.PreviousFamily != "" && dec.PreviousFamily != candFam
 		targetBody := prepareTargetRequestBody(bodyInfo.entryProtocol, bodyInfo.body, candidate, stripThinking, dec.Overrides.MatchedTags)
@@ -478,13 +559,20 @@ func (p *smartAutoRouterPlugin) executeStreamWithHost(ctx context.Context, req p
 			if startResp.StreamID != "" {
 				_ = host.CloseStream(startResp.StreamID)
 			}
-			status := startResp.StatusCode
+			status := extractErrorStatus(startResp.StatusCode, startErr)
 			if startErr != nil {
 				lastErr = startErr
 			} else {
 				lastErr = statusError{status: status, message: fmt.Sprintf("stream model %s failed with HTTP %d", candidate, status)}
 			}
-			if idx == len(dec.Candidates)-1 || (status != 0 && !retryableStatuses[status]) {
+			emptyStream := startErr == nil && status == 0 && strings.TrimSpace(startResp.StreamID) == ""
+			if !errors.Is(startErr, context.Canceled) {
+				p.metrics.RecordUpstreamError(status)
+				if isTransientFailure(status, startErr) || emptyStream {
+					p.cooldowns.RecordFailure(candidate, status, failureReason(status, lastErr, nil), startResp.Headers)
+				}
+			}
+			if idx == len(dec.Candidates)-1 || (status != 0 && !isTransientFailure(status, startErr)) {
 				p.commitOutcome(cfg, dec, req.Model, candidate, bodyInfo.entryProtocol, true, status, idx > 0, host)
 				return lastErr
 			}
@@ -492,6 +580,7 @@ func (p *smartAutoRouterPlugin) executeStreamWithHost(ctx context.Context, req p
 		}
 
 		receivedPayload := false
+		emitFailed := false
 		var streamErr error
 		closeUpstream := sync.OnceFunc(func() {
 			_ = host.CloseStream(startResp.StreamID)
@@ -518,6 +607,7 @@ func (p *smartAutoRouterPlugin) executeStreamWithHost(ctx context.Context, req p
 				}
 				receivedPayload = true
 				if emitErr := host.Emit(pluginStreamID, chunk.Payload); emitErr != nil {
+					emitFailed = true
 					streamErr = emitErr
 					break
 				}
@@ -530,10 +620,18 @@ func (p *smartAutoRouterPlugin) executeStreamWithHost(ctx context.Context, req p
 		closeUpstream()
 
 		if streamErr == nil {
+			p.cooldowns.RecordSuccess(candidate)
 			p.commitOutcome(cfg, dec, req.Model, candidate, bodyInfo.entryProtocol, true, http.StatusOK, idx > 0, host)
 			return nil
 		}
 		lastErr = streamErr
+		if !errors.Is(streamErr, context.Canceled) && !emitFailed {
+			status := extractErrorStatus(0, streamErr)
+			p.metrics.RecordUpstreamError(status)
+			if isTransientFailure(status, streamErr) {
+				p.cooldowns.RecordFailure(candidate, status, failureReason(status, streamErr, nil), startResp.Headers)
+			}
+		}
 		if receivedPayload || idx == len(dec.Candidates)-1 {
 			p.commitOutcome(cfg, dec, req.Model, candidate, bodyInfo.entryProtocol, true, http.StatusBadGateway, idx > 0, host)
 			return streamErr

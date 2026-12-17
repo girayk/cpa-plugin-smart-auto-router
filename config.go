@@ -13,6 +13,10 @@ const (
 	pluginName    = "Smart Auto Router"
 	pluginVersion = "1.0.1"
 	pluginRepo    = "https://github.com/girayk/cpa-plugin-smart-auto-router"
+
+	defaultCooldownSeconds   = 180
+	defaultCooldownThreshold = 2
+	maxCooldownSeconds       = 900
 )
 
 type virtualModelSpec struct {
@@ -57,14 +61,16 @@ type rolesConfig struct {
 }
 
 type routerConfig struct {
-	Enabled       bool                    `yaml:"enabled" json:"enabled"`
-	LogPath       string                  `yaml:"log_path" json:"log_path"`
-	VirtualModels []virtualModelSpec      `yaml:"virtual_models" json:"virtual_models"`
-	Triage        triageConfig            `yaml:"triage" json:"triage"`
-	Thresholds    thresholdConfig         `yaml:"thresholds" json:"thresholds"`
-	Families      map[string]familyModels `yaml:"families" json:"families"`
-	Roles         rolesConfig             `yaml:"roles" json:"roles"`
-	Fallbacks     map[string][]string     `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty"`
+	Enabled           bool                    `yaml:"enabled" json:"enabled"`
+	LogPath           string                  `yaml:"log_path" json:"log_path"`
+	CooldownSeconds   int                     `yaml:"cooldown_seconds" json:"cooldown_seconds"`
+	CooldownThreshold int                     `yaml:"cooldown_threshold" json:"cooldown_threshold"`
+	VirtualModels     []virtualModelSpec      `yaml:"virtual_models" json:"virtual_models"`
+	Triage            triageConfig            `yaml:"triage" json:"triage"`
+	Thresholds        thresholdConfig         `yaml:"thresholds" json:"thresholds"`
+	Families          map[string]familyModels `yaml:"families" json:"families"`
+	Roles             rolesConfig             `yaml:"roles" json:"roles"`
+	Fallbacks         map[string][]string     `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty"`
 }
 
 func defaultRouterConfig() routerConfig {
@@ -74,8 +80,10 @@ func defaultRouterConfig() routerConfig {
 		logPath = filepath.Join(home, ".cli-proxy-api", "smart-auto-router-decisions.jsonl")
 	}
 	return routerConfig{
-		Enabled: true,
-		LogPath: logPath,
+		Enabled:           true,
+		LogPath:           logPath,
+		CooldownSeconds:   defaultCooldownSeconds,
+		CooldownThreshold: defaultCooldownThreshold,
 		VirtualModels: []virtualModelSpec{
 			{
 				ID:                  "smart-auto",
@@ -152,6 +160,12 @@ func decodeRouterConfig(rawYAML []byte) (routerConfig, error) {
 	}
 	if cfg.Triage.MinConfidence <= 0 {
 		cfg.Triage.MinConfidence = 0.72
+	}
+	if cfg.CooldownSeconds < 0 {
+		cfg.CooldownSeconds = 0
+	}
+	if cfg.CooldownThreshold <= 0 {
+		cfg.CooldownThreshold = defaultCooldownThreshold
 	}
 	if cfg.Families == nil {
 		cfg.Families = map[string]familyModels{}
