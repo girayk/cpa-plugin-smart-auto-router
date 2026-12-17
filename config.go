@@ -11,7 +11,7 @@ import (
 const (
 	pluginID      = "smart-auto-router"
 	pluginName    = "Smart Auto Router"
-	pluginVersion = "1.0.1"
+	pluginVersion = "1.1.0"
 	pluginRepo    = "https://github.com/girayk/cpa-plugin-smart-auto-router"
 
 	defaultCooldownSeconds   = 180

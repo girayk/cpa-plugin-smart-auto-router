@@ -78,7 +78,7 @@ flowchart TD
 
 例如 Apple Silicon macOS：
 ```text
-~/.cli-proxy-api/plugins/darwin/arm64/smart-auto-router-v1.0.1.dylib
+~/.cli-proxy-api/plugins/darwin/arm64/smart-auto-router-v1.1.0.dylib
 ```
 
 ### 方式三：源码编译安装

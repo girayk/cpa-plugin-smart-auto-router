@@ -78,7 +78,7 @@ Download the archive matching your OS and architecture from [Releases](https://g
 
 For example on Apple Silicon macOS:
 ```text
-~/.cli-proxy-api/plugins/darwin/arm64/smart-auto-router-v1.0.1.dylib
+~/.cli-proxy-api/plugins/darwin/arm64/smart-auto-router-v1.1.0.dylib
 ```
 
 ### Option 3: Build & Install from Source
